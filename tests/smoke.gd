@@ -17,6 +17,7 @@ func run():
 	if not require(career.data.offers.size()>0,"Contract offers"): return
 	career.sign_offer(0)
 	career.data.trust=100
+	for key in career.me().ratings: career.me().ratings[key]=85
 	if not require(career.selected(),"Player selection"): return
 	for i in range(5):
 		if career.opponent()>=0: break
@@ -25,6 +26,11 @@ func run():
 	var pending=career.data.pending.result.duplicate(true)
 	if not require(pending.timeline.size()>10,"Replay timeline"): return
 	if not require(pending.draft.size()==20,"Complete draft"): return
+	career.match_checkpoint(8)
+	if not require(career.resolve_match_event(8,1),"Live choice"): return
+	if not require(career.data.pending.result.timeline[8].players==pending.timeline[8].players,"Preserve past frames"): return
+	if not require(int(career.data.pending.result.timeline[9].players[0][2].cs)>int(pending.timeline[9].players[0][2].cs),"Live choice changes future farm"): return
+	pending=career.data.pending.result.duplicate(true)
 	if not require(career.load_slot(1),"Reload save"): return
 	if not require(career.data.pending.result.winner==pending.winner,"Saved result parity"): return
 	var match_scene=load("res://Match.tscn").instantiate()
@@ -36,5 +42,18 @@ func run():
 	await process_frame
 	career.advance()
 	if not require(int(career.me().stats.games)==1 and career.data.pending.is_empty(),"Record match once"): return
-	print("Career and full-3D scene smoke checks passed")
+	# A separate career tests growth without spending time simulating AI leagues.
+	var error2=career.create(2,"DevelopmentTest",2,"LEC",true)
+	if not require(error2.is_empty(),error2): return
+	for key in career.me().ratings: career.me().ratings[key]=60
+	career.me().trainer="Average trainer"
+	for week in range(52): career.train()
+	if not require(career.overall(career.me())>=80,"Meaningful first-year growth"): return
+	for week in range(250): career.train()
+	if not require(career.overall(career.me())==100,"No artificial potential ceiling"): return
+	career.queue_career_event()
+	if not require(career.event_pending(),"Career event generated"): return
+	if not require(career.resolve_career_event(0),"Career choice resolves"): return
+	if not require(float(career.data.training_multiplier)>1.0 and not career.event_pending(),"Career choice has consequences"): return
+	print("Career, development, choice events and full-3D scene smoke checks passed")
 	quit()

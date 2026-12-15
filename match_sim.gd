@@ -114,7 +114,7 @@ static func kill_event(ps:Array,teams:Array,rng:RandomNumberGenerator,side:int,l
 static func frame(minute:int,ps:Array,kills:Array,towers:Array,dragons:Array,barons:Array,lane_towers:Array,pressure:Array,event:String,kind:String,side:int,lane:int)->Dictionary:
 	return {"time":minute*60,"players":ps.duplicate(true),"kills":kills.duplicate(),"gold":[team_gold(ps,0),team_gold(ps,1)],"towers":towers.duplicate(),"dragons":dragons.duplicate(),"barons":barons.duplicate(),"lane_towers":lane_towers.duplicate(true),"pressure":pressure.duplicate(),"event":event,"kind":kind,"side":side,"lane":lane}
 
-static func play(a:Array,b:Array,plan_a:int,plan_b:int,seed_value:int,with_timeline:bool=true)->Dictionary:
+static func play(a:Array,b:Array,plan_a:int,plan_b:int,seed_value:int,with_timeline:bool=true,decisions:Dictionary={},controlled_role:int=-1)->Dictionary:
 	var rng=RandomNumberGenerator.new()
 	rng.seed=seed_value
 	var teams:Array=[a,b]
@@ -139,6 +139,11 @@ static func play(a:Array,b:Array,plan_a:int,plan_b:int,seed_value:int,with_timel
 	var duration:int=0
 	for minute in range(1,47):
 		duration=minute
+		var tactic:int=-1
+		# The choice applies only AFTER its decision minute, for the next six minutes.
+		for decision_minute in [8,18,24]:
+			if minute>decision_minute and minute<=decision_minute+6 and decisions.has(str(decision_minute)):
+				tactic=int(decisions[str(decision_minute)])
 		for side in range(2):
 			for role in range(5):
 				var player:Dictionary=teams[side][role]
@@ -149,7 +154,11 @@ static func play(a:Array,b:Array,plan_a:int,plan_b:int,seed_value:int,with_timel
 				if role==1: cs=maxi(2,cs-2)
 				if role==4: cs=rng.randi_range(0,2)
 				if minute<3: cs=maxi(0,cs-3)
+				if side==0 and role==controlled_role and role!=4:
+					if tactic==0: cs=maxi(0,cs-2)
+					elif tactic==1: cs+=2
 				var ward:int=1 if rng.randf()<(rating(player,"Warding")/80.0 if role==4 else 0.15+rating(player,"Decision Making")*0.002) else 0
+				if side==0 and role==controlled_role and tactic==2 and minute%2==0: ward+=1
 				stats.cs=int(stats.cs)+cs
 				stats.wards=int(stats.wards)+ward
 				stats.gold=int(stats.gold)+95+cs*20+(60 if role==4 else 0)
@@ -166,6 +175,18 @@ static func play(a:Array,b:Array,plan_a:int,plan_b:int,seed_value:int,with_timel
 		var jdiff:float=jungle_power(a)-jungle_power(b)+left.jungle-right.jungle
 		var fight_diff:float=fight_power(a,minute)-fight_power(b,minute)+left.fight-right.fight+tempo
 		var obj_diff:float=objective_power(a)-objective_power(b)+left.objectives-right.objectives
+		if tactic==0:
+			obj_diff+=9.0
+			fight_diff+=5.0
+			lane_diff-=4.0
+		elif tactic==1:
+			lane_diff+=8.0
+			obj_diff-=7.0
+			fight_diff-=4.0
+		elif tactic==2:
+			fight_diff+=7.0
+			obj_diff+=4.0
+			lane_diff-=1.5
 		lane_diff+=left.lanes[lane]-right.lanes[lane]+tempo
 		if lane!=1 and minute>=12: lane_diff+=left.split-right.split
 		lane_diff+=form+gold_diff*0.45+plan_bonus(plan_a,minute,lane,"lane")-plan_bonus(plan_b,minute,lane,"lane")

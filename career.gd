@@ -1,4 +1,5 @@
 extends Node
+const Events=preload("res://career_events.gd")
 const C=preload("res://champions.gd")
 const D=preload("res://draft.gd")
 const M=preload("res://match_sim.gd")
@@ -37,6 +38,7 @@ func load_slot(n:int)->bool:
 	slot=n
 	data=v
 	rng.state=int(str(data.rng))
+	migrate_development()
 	return true
 
 func save()->bool:
@@ -85,7 +87,7 @@ func create(n:int,handle:String,role:int,region:String,origins:bool)->String:
 		"energy":100,"morale":75,"focus":"Auto","style":0,"agent":false,"origins":origins,"origin_weeks":0,
 		"history":[],"news":[],"offers":[],"pending":{},"schedule":[],"playoff":[],"trophies":[],"season_stats":stats(),"archive":[],"mastery":{},"trust":50,"rank_points":0,"retired":false,"assets":[]}
 	var own=new_player(handle,role,58 if origins else 72,17,-1)
-	own.potential=rng.randi_range(86,100)
+	own.erase("potential")
 	data.players.append(own)
 	for row in rows:
 		var team={"name":row.name,"tag":row.tag,"region":row.region,"roster":[],"wins":0,"losses":0}
@@ -97,6 +99,7 @@ func create(n:int,handle:String,role:int,region:String,origins:bool)->String:
 			team.roster.append(p.id)
 			data.players.append(p)
 		data.teams.append(team)
+	migrate_development(false)
 	build_schedule()
 	if not origins: make_offers()
 	add_news("Your career begins.")
@@ -144,6 +147,7 @@ func sign_offer(index:int):
 	data.salary=int(o.salary)
 	data.years=int(o.years)
 	data.trust=64 if o.starter else 42
+	data.cohesion=50
 	data.offers=[]
 	add_news("Signed for %s on $%d per year."%[club_name(int(data.club)),int(data.salary)])
 	save()
@@ -151,36 +155,103 @@ func sign_offer(index:int):
 func selected()->bool:
 	if int(data.club)<0: return false
 	var rival=data.players[int(data.teams[int(data.club)].roster[int(data.role)])]
-	return overall(me())+float(data.trust-50)*0.26+float(data.morale-70)*0.08>=overall(rival)-4
+	return overall(me())+float(data.trust-50)*0.26+float(data.morale-70)*0.08+float(data.cohesion-50)*.07>=overall(rival)-4
 
 func set_focus(k:String):
 	if k=="Auto" or me().ratings.has(k):
 		data.focus=k
 		save()
 
+func migrate_development(legacy:bool=true):
+	if data.has("development_v2"): return
+	me().erase("potential")
+	data.development_v2=true
+	data.training_xp={}
+	data.cohesion=50
+	data.training_multiplier=1.0
+	data.training_boost_weeks=0
+	data.development_weeks=0
+	data.career_event={}
+	data.last_event=""
+	data.last_training=""
+	data.event_log=[]
+	data.recovery_points=mini(16,maxi(0,(int(me().age)-17)*4)) if legacy and overall(me())<80 else 0
+	if legacy: save()
+
+func recover_development()->bool:
+	var points=int(data.get("recovery_points",0))
+	if points<=0 or not data.pending.is_empty(): return false
+	var before=overall(me())
+	for k in me().ratings:
+		me().ratings[k]=mini(100,int(me().ratings[k])+points)
+	data.recovery_points=0
+	add_news("Legacy development recovery: OVR %d → %d."%[before,overall(me())])
+	save()
+	return true
+
 func train():
 	if data.retired: return
 	var p=me()
-	var key=str(data.focus)
-	if key=="Auto" or int(p.ratings.get(key,100))>=int(p.potential):
-		key=""
-		var low=101
-		for k in p.ratings:
-			if int(p.ratings[k])<low:
-				low=int(p.ratings[k])
-				key=k
-	if key.is_empty(): return
-	var rate=0.84 if p.trainer==TRAITS[0] else (0.62 if p.trainer==TRAITS[1] else 0.32)
-	if int(data.energy)<45: rate*=0.65
-	if int(p.age)>28: rate*=0.70
-	if rng.randf()<rate and int(p.ratings[key])<int(p.potential):
-		var gain=2 if p.trainer==TRAITS[0] and rng.randf()<0.45 else 1
-		p.ratings[key]=mini(int(p.potential),int(p.ratings[key])+gain)
-		add_news("Training: %s +%d (now %d)."%[key,gain,int(p.ratings[key])])
-	if int(data.club)>=0: data.trust=mini(90,int(data.trust)+1)
+	var before=overall(p)
+	var total_gain=0
+	var factor:float=1.2 if p.trainer==TRAITS[0] else (.82 if p.trainer==TRAITS[2] else 1.0)
+	factor*=clampf(float(data.energy)/85.0,.62,1.08)
+	factor*=float(data.training_multiplier)
+	if int(p.age)>28: factor*=.85
+	var focus=str(data.focus)
+	for k in p.ratings:
+		var level=int(p.ratings[k])
+		if level>=100: continue
+		# Fractional progress carries over; even a bad trainer develops every skill.
+		var speed:float=.62 if level<70 else (.46 if level<85 else (.31 if level<95 else .19))
+		if focus==k: speed*=2.0
+		elif focus=="Auto" and k in SPECIAL[int(p.role)]: speed*=1.13
+		var progress:float=float(data.training_xp.get(k,0.0))+speed*factor*rng.randf_range(.85,1.15)
+		var gain:int=mini(100-level,int(floor(progress)))
+		p.ratings[k]=level+gain
+		data.training_xp[k]=progress-gain if level+gain<100 else 0.0
+		total_gain+=gain
+	if int(data.training_boost_weeks)>0:
+		data.training_boost_weeks=int(data.training_boost_weeks)-1
+		if int(data.training_boost_weeks)==0: data.training_multiplier=1.0
+	if int(data.club)>=0: data.trust=mini(100,int(data.trust)+1)
+	data.last_training="Training: +%d attribute points · OVR %d → %d"%[total_gain,before,overall(p)]
+	if total_gain>0: add_news(data.last_training)
+
+func event_pending()->bool:
+	return not data.get("career_event",{}).is_empty()
+
+func queue_career_event():
+	if event_pending() or data.retired: return
+	var pool:Array=Events.CLUB if int(data.club)>=0 else Events.FREE
+	var options:Array=[]
+	for event in pool:
+		if event.title!=str(data.last_event): options.append(event)
+	data.career_event=options[rng.randi_range(0,options.size()-1)].duplicate(true)
+
+func resolve_career_event(index:int)->bool:
+	if not event_pending() or not data.pending.is_empty(): return false
+	var event:Dictionary=data.career_event
+	if index<0 or index>=event.choices.size(): return false
+	var choice:Array=event.choices[index]
+	data.training_multiplier=float(choice[2])
+	data.training_boost_weeks=2
+	if int(data.club)>=0:
+		data.trust=clampi(int(data.trust)+int(choice[3]),0,100)
+		data.cohesion=clampi(int(data.cohesion)+int(choice[4]),0,100)
+	data.energy=clampi(int(data.energy)+int(choice[5]),0,100)
+	data.morale=clampi(int(data.morale)+int(choice[6]),0,100)
+	var pick=str(me().champion)
+	data.mastery[pick]=mini(100,int(data.mastery.get(pick,0))+int(choice[7]))
+	data.last_event=event.title
+	data.event_log.push_front({"year":data.year,"week":data.week,"title":event.title,"choice":choice[0],"effects":choice[1]})
+	if data.event_log.size()>100: data.event_log.pop_back()
+	data.career_event={}
+	add_news(event.title+": "+str(choice[0])+" — "+str(choice[1]))
+	return save()
 
 func solo_queue():
-	if not data.pending.is_empty() or data.retired or int(data.energy)<12: return
+	if not data.pending.is_empty() or event_pending() or data.retired or int(data.energy)<12: return
 	var won=rng.randf()<clampf(0.5+(overall(me())-70)*0.008,0.22,0.8)
 	data.rank_points=maxi(0,int(data.rank_points)+(25 if won else -18))
 	data.reputation=mini(100,int(data.reputation)+(2 if won else 0))
@@ -191,7 +262,7 @@ func solo_queue():
 	save()
 
 func rest():
-	if not data.pending.is_empty() or data.retired: return
+	if not data.pending.is_empty() or event_pending() or data.retired: return
 	data.energy=mini(100,int(data.energy)+12)
 	data.morale=mini(100,int(data.morale)+2)
 	save()
@@ -257,6 +328,11 @@ func lineup(team:int,include_player:bool)->Array:
 		for k in buffs[int(data.style)]:
 			if p.ratings.has(k): p.ratings[k]=mini(100,int(p.ratings[k])+3)
 		result[int(data.role)]=p
+	if team==int(data.club):
+		var cohesion_bonus:int=roundi((float(data.cohesion)-50.0)*.10)
+		for unit in result:
+			for key in ["Teamfighting","Communication","Decision Making"]:
+				unit.ratings[key]=clampi(int(unit.ratings[key])+cohesion_bonus,1,100)
 	return result
 
 func play(a:int,b:int,watch:bool,own:bool)->Dictionary:
@@ -275,17 +351,48 @@ func play(a:int,b:int,watch:bool,own:bool)->Dictionary:
 	for side in range(2):
 		for role in range(5):
 			board.lineups[side][role].champion=board.picks[side][role]
-	var r=M.play(left,right,plans[0],plans[1],rng.randi(),watch)
+	var seed_value:int=rng.randi()
+	var r=M.play(left,right,plans[0],plans[1],seed_value,watch)
 	r.draft=board.moves
+	if watch and own: r.replay_input={"left":left,"right":right,"plans":plans,"seed":str(seed_value)}
 	return r
 
 func prepare()->bool:
 	if not data.pending.is_empty(): return true
 	var opp=opponent()
-	if opp<0 or not selected(): return false
+	if event_pending() or opp<0 or not selected(): return false
 	var r=play(int(data.club),opp,true,true)
 	if r.is_empty(): return false
-	data.pending={"opponent":opp,"result":r}
+	data.pending={"opponent":opp,"result":r,"decisions":{},"cursor":0}
+	data.pending.input=r.replay_input
+	data.pending.result.erase("replay_input")
+	return save()
+
+func match_event(minute:int)->Dictionary:
+	if data.pending.is_empty() or not data.pending.has("input"): return {}
+	if not Events.MATCH.has(minute) or data.pending.decisions.has(str(minute)): return {}
+	return Events.MATCH[minute]
+
+func match_checkpoint(index:int):
+	if not data.pending.is_empty() and data.pending.has("input") and index>int(data.pending.get("cursor",0)):
+		data.pending.cursor=index
+		save()
+
+func resolve_match_event(minute:int,choice:int)->bool:
+	if match_event(minute).is_empty() or choice<0 or choice>2: return false
+	if int(data.pending.get("cursor",0))!=minute: return false
+	var source:Dictionary=data.pending.input
+	var decisions:Dictionary=data.pending.decisions.duplicate(true)
+	decisions[str(minute)]=choice
+	var old:Dictionary=data.pending.result
+	var replay=M.play(source.left,source.right,int(source.plans[0]),int(source.plans[1]),int(str(source.seed)),true,decisions,int(data.role))
+	# Existing minutes must remain exactly as shown; choices only affect future play.
+	if replay.timeline.size()<=minute or old.timeline.size()<=minute: return false
+	for i in range(minute+1):
+		if JSON.stringify(replay.timeline[i], "", true)!=JSON.stringify(old.timeline[i], "", true): return false
+	replay.draft=old.draft
+	data.pending.result=replay
+	data.pending.decisions=decisions
 	return save()
 
 func add_stats(s:Dictionary,p:Dictionary):
@@ -306,6 +413,8 @@ func record(a:int,b:int,r:Dictionary,own:bool)->int:
 		var won=winner==a
 		data.history.push_front({"year":data.year,"week":data.week,"stage":data.stage,"opponent":club_name(b),"win":won,"duration":r.duration,"player":p.duplicate(true),"score":r.kills,"club":club_name(a)})
 		data.trust=clampi(int(data.trust)+(3 if won else -2),0,100)
+		data.cohesion=clampi(int(data.cohesion)+(2 if won else -1),0,100)
+		data.history.front().decisions=data.pending.get("decisions",{}).duplicate(true)
 		data.reputation=clampi(int(data.reputation)+(2 if won else 0),0,100)
 		data.fans=int(data.fans)+rng.randi_range(100,300)*(2 if won else 1)
 		data.energy=maxi(0,int(data.energy)-15)
@@ -315,7 +424,7 @@ func record(a:int,b:int,r:Dictionary,own:bool)->int:
 	return winner
 
 func advance():
-	if data.retired or data.stage=="Offseason": return
+	if data.retired or data.stage=="Offseason" or (event_pending() and data.pending.is_empty()): return
 	var opp=opponent()
 	if opp>=0 and selected() and data.pending.is_empty():
 		if not prepare(): return
@@ -341,6 +450,8 @@ func advance():
 		data.origin_weeks=int(data.origin_weeks)+1
 		if int(data.origin_weeks)%4==0: make_offers()
 	data.week=int(data.week)+1
+	data.development_weeks=int(data.development_weeks)+1
+	if int(data.development_weeks)%2==0: queue_career_event()
 	if data.stage=="Regional" and int(data.week)>=data.schedule.size():
 		var qualified=[]
 		var thirds=[]
@@ -368,7 +479,7 @@ func bracket(ids:Array)->Array:
 	return p
 
 func new_season():
-	if data.stage!="Offseason": return
+	if data.stage!="Offseason" or event_pending(): return
 	data.archive.append({"year":data.year,"stats":data.season_stats.duplicate(true)})
 	data.season_stats=stats()
 	data.year=int(data.year)+1

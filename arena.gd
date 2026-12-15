@@ -70,6 +70,8 @@ var opp_tag:String=""
 var active_lane:int=1
 var target_focus:Vector3=Vector3.ZERO
 var map_root:Node3D
+var decision_overlay:Control
+var decision_minute:int=-1
 
 func _ready():
 	if Career.data.is_empty():
@@ -88,13 +90,14 @@ func _ready():
 	if timeline.is_empty():
 		complete_view()
 	else:
-		apply_frame(0,true)
+		apply_frame(clampi(int(Career.data.pending.get("cursor",0)),0,timeline.size()-1),true)
 		study=Encounter.new()
 		add_child(study)
 		study.build(result.players[0]+result.players[1],[own_tag,opp_tag])
 		study.resume_requested.connect(close_log)
 		study.jump_requested.connect(jump_to_cast)
 		camera.current=true
+		call_deferred("check_match_decision")
 
 func material(c:Color,glow:bool=false)->StandardMaterial3D:
 	var key:String=str(c)+str(glow)
@@ -500,6 +503,9 @@ func apply_frame(index:int,first:bool=false):
 			if first or at==timeline.size()-1: champs[side][role].position=location
 	if at==timeline.size()-1:
 		complete_view()
+	elif not first:
+		Career.match_checkpoint(at)
+		check_match_decision()
 
 func role_location(side:int,role:int,f:Dictionary,minute:int)->Vector3:
 	var lane:int=0 if role==0 else (1 if role==2 else 2)
@@ -550,6 +556,7 @@ func switch_camera():
 	position_camera()
 
 func toggle_play():
+	if is_instance_valid(decision_overlay): return
 	if ended and (not study or not study.active): return
 	playing=not playing
 	play_btn.text="Pause" if playing else "Play"
@@ -577,7 +584,7 @@ func jump_to_cast(moment:float):
 	if not playing: toggle_play()
 
 func next_frame():
-	if at>=timeline.size()-1: return
+	if is_instance_valid(decision_overlay) or at>=timeline.size()-1: return
 	var index:=at+1
 	var f:Dictionary=timeline[index]
 	if f.has("encounter") or f.kind in ["fight","baron","dragon"]:
@@ -633,6 +640,7 @@ func finish_scene():
 	reviewing=false
 
 func replay_scene():
+	if is_instance_valid(decision_overlay): return
 	if not study: return
 	if study.active:
 		study.seek(0)
@@ -644,6 +652,7 @@ func replay_scene():
 		open_scene(previous_scene,true)
 
 func skip():
+	if is_instance_valid(decision_overlay): return
 	leave_scene()
 	reviewing=false
 	if timeline.is_empty(): complete_view()
@@ -666,6 +675,7 @@ func return_to_club():
 	get_tree().change_scene_to_file("res://Main.tscn")
 
 func _process(delta:float):
+	if is_instance_valid(decision_overlay): return
 	if timeline.is_empty() or camera==null: return
 	if study and study.active:
 		if playing and study.advance(minf(delta,.15)*speed): finish_scene()
@@ -698,3 +708,46 @@ func _process(delta:float):
 		var sec:int=mini(59,int(60.0*elapsed/SECONDS_PER_MINUTE))
 		clock.text="%02d:%02d" % [int(timeline[at].time)/60,sec]
 		progress.value=at+elapsed/SECONDS_PER_MINUTE
+
+func check_match_decision():
+	if ended or is_instance_valid(decision_overlay): return
+	var event:Dictionary=Career.match_event(at)
+	if event.is_empty(): return
+	decision_minute=at
+	playing=false
+	var shade=ColorRect.new()
+	shade.color=Color("#010710e8")
+	shade.mouse_filter=Control.MOUSE_FILTER_STOP
+	decision_overlay=shade
+	var layer=CanvasLayer.new()
+	layer.layer=10
+	add_child(layer)
+	layer.add_child(shade)
+	shade.theme=S.game_theme()
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel=S.panel_at(shade,230,110,820,510,Color("#081728"),S.GOLD,7)
+	panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	S.text_at(panel,"LIVE DECISION  /  %02d:00"%at,26,18,765,34,22,S.GOLD)
+	S.text_at(panel,str(event.title),26,60,765,52,34,S.TEXT)
+	S.text_at(panel,"Your call changes the next six minutes of simulation.",26,115,765,38,21,S.MUTED)
+	for i in range(event.choices.size()):
+		var choice:Array=event.choices[i]
+		var y:int=173+i*102
+		S.touch(panel,str(choice[0]),choose_match_decision.bind(i),25,y,770,50,"",false)
+		S.text_at(panel,str(choice[1]),33,y+53,754,35,19,S.MUTED)
+	S.text_at(panel,"Choose carefully. Previously played minutes are preserved.",26,479,765,24,17,S.GOLD)
+
+func choose_match_decision(index:int):
+	if not Career.resolve_match_event(decision_minute,index):
+		# Keep the visible choice if the save or deterministic replay validation fails.
+		return
+	result=Career.data.pending.result
+	timeline=result.timeline
+	progress.max_value=maxi(1,timeline.size()-1)
+	var layer=decision_overlay.get_parent()
+	decision_overlay=null
+	layer.queue_free()
+	decision_minute=-1
+	playing=true
+	play_btn.text="Pause"
+	play_btn.icon=S.icon("pause")

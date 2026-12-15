@@ -130,6 +130,9 @@ func show_page(p:String):
 		button(body,"Resume 3D match",watch,true)
 		button(body,"Instant result",advance)
 		return
+	if Career.event_pending():
+		career_event()
+		return
 	match p:
 		"Home": home()
 		"Training": training()
@@ -143,7 +146,7 @@ func home():
 	var d=Career.data
 	heading("%d  /  WEEK %d  /  %s"%[int(d.year),int(d.week)+1,d.stage])
 	line(body,"%s   ·   Age %d   ·   %s"%[Career.club_name(int(d.club)),int(Career.me().age),"Starter" if Career.selected() else ("Reserve" if int(d.club)>=0 else "Free agent")],24)
-	line(body,"Energy %d    Reputation %d    Coach trust %d    Fans %d"%[int(d.energy),int(d.reputation),int(d.trust),int(d.fans)],20,S.MUTED)
+	line(body,"Energy %d    Reputation %d    Coach trust %d    Cohesion %d    Fans %d"%[int(d.energy),int(d.reputation),int(d.trust),int(d.cohesion),int(d.fans)],20,S.MUTED)
 	var opp=Career.opponent()
 	if opp>=0:
 		heading("Next match  /  "+Career.club_name(opp))
@@ -195,7 +198,12 @@ func rest():
 
 func training():
 	var p=Career.me()
-	heading("Development  /  Potential %d"%int(p.potential))
+	heading("Development  /  All attributes can reach 100")
+	line(body,str(Career.data.last_training),19,S.GOLD)
+	line(body,"Training intensity: %d%%  ·  Team cohesion %d"%[roundi(float(Career.data.training_multiplier)*100),int(Career.data.cohesion)],19,S.MUTED)
+	if int(Career.data.recovery_points)>0:
+		line(body,"Your save used the old training system. Optional one-time recovery: +%d to each attribute, capped at 100."%int(Career.data.recovery_points),20,S.GOLD)
+		button(body,"Apply legacy development recovery",recovery,true)
 	line(body,p.trainer+"  ·  Weekly automatic training",19,S.MUTED)
 	var names=["Auto"]+Career.COMMON+Career.SPECIAL[int(p.role)]
 	var focus=options(body,names,maxi(0,names.find(Career.data.focus)))
@@ -213,6 +221,24 @@ func training():
 	heading("Personal playstyle")
 	var style=options(body,["Balanced","Aggressive","Controlled","Team-first"],int(Career.data.style))
 	style.item_selected.connect(func(i): Career.data.style=i; Career.save())
+
+func recovery():
+	Career.recover_development()
+	show_page("Training")
+
+func career_event():
+	var event:Dictionary=Career.data.career_event
+	heading("CAREER EVENT  /  "+str(event.title))
+	line(body,str(event.body),24)
+	line(body,"Your decision affects the next two weeks. Choose one:",19,S.MUTED)
+	for i in range(event.choices.size()):
+		var choice:Array=event.choices[i]
+		button(body,str(choice[0]),choose_event.bind(i),i==0)
+		line(body,str(choice[1]),19,S.MUTED)
+
+func choose_event(i:int):
+	Career.resolve_career_event(i)
+	show_page("Home")
 
 func contracts():
 	var d=Career.data
