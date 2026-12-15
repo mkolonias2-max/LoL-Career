@@ -16,6 +16,7 @@ var guardian
 var camera:Camera3D
 var court
 var fx
+var spell_nodes:Array=[]
 var screen:Control
 var labels:Array=[]
 var totals:Array=[]
@@ -44,6 +45,22 @@ func build(units:Array,tags:Array):
 		add_child(body)
 		body.build(units[i],int(i/5))
 		fighters.append(body)
+	# Actual world-space spell projectiles; the overlay retains readable damage labels.
+	for i in range(10):
+		var projectile=MeshInstance3D.new()
+		var orb=SphereMesh.new()
+		orb.radius=.14
+		orb.height=.28
+		orb.radial_segments=24
+		orb.rings=12
+		projectile.mesh=orb
+		var mat=StandardMaterial3D.new()
+		mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.emission_enabled=true
+		projectile.material_override=mat
+		projectile.visible=false
+		add_child(projectile)
+		spell_nodes.append(projectile)
 	for kind in ["dragon","baron"]:
 		var boss=Guardian.new()
 		add_child(boss)
@@ -331,4 +348,21 @@ func seek(t:float):
 		fx.base.append(camera.unproject_position(guardian.position))
 		fx.hitbox.append(camera.unproject_position(guardian.position+Vector3(0,1.72,.45)))
 		fx.emitters.append(camera.unproject_position(guardian.muzzle.global_position))
+	for node in spell_nodes: node.visible=false
+	var spell_index=0
+	for cast in fx.visible_hits:
+		if spell_index>=spell_nodes.size(): break
+		var age:float=elapsed-float(cast.hit)
+		if age>=0.0: continue
+		var fraction_travel:float=clampf(1.0+age/maxf(.05,float(cast.duration)),0.0,1.0)
+		var origin:Vector3=fighters[int(cast.src)].hand.global_position if int(cast.src)<10 else guardian.muzzle.global_position
+		var target:Vector3=fighters[int(cast.dst)].global_position+Vector3.UP if int(cast.dst)<10 else guardian.global_position+Vector3.UP*1.72
+		var projectile=spell_nodes[spell_index]
+		projectile.position=origin.lerp(target,fraction_travel)+Vector3.UP*sin(fraction_travel*PI)*.35
+		var hue:Color=Sequence.PALETTE[cast.fx]
+		projectile.material_override.albedo_color=hue
+		projectile.material_override.emission=hue
+		projectile.scale=Vector3.ONE*(.75+sin(fraction_travel*PI)*.55)
+		projectile.visible=true
+		spell_index+=1
 	fx.queue_redraw()

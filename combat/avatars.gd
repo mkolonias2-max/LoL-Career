@@ -133,6 +133,7 @@ func build(p:Dictionary,team:int):
 			ward.gem(Vector3(-.06,-.31,.505),Vector3(.266,.395,.116),cloth,6)
 			ward.gem(Vector3(-.06,-.31,.56),Vector3(.133,.216,.13),accent,4)
 			ward.finish(arm)
+	armament(seed_value,sigil,shell,alloy)
 	scale=Vector3.ONE*height
 
 func pose(t:float,action:float,stride:float,hit:float,down:float):
@@ -151,3 +152,68 @@ func pose(t:float,action:float,stride:float,hit:float,down:float):
 	rotation.x=-minf(1,down*1.76)*1.32
 	scale=Vector3.ONE*height*maxf(.001,1.0-smoothstep(.35,1.13,down))
 	visible=down<1.13
+
+# Each archetype carries a real, articulated mesh weapon. Champion hash changes
+# the silhouette, inlays, blade length and ornamental crest within the archetype.
+func armament(seed_value:int,sigil:Color,shell:Color,alloy:Color):
+	var grip=joint(arms[1],Vector3(.022,-.45,.42))
+	var g=Geo.new()
+	var flare=Geo.new()
+	var length:float=1.0+float(absi(seed_value)%29)*.013
+	var dark=Color("#182536")
+	match style:
+		0:
+			g.join(Vector3(0,-.17,0),Vector3(0,.84*length,0),.074,.095,alloy,16)
+			g.body(Vector3(0,.74*length,0),Vector3(.29,.26,.23),shell,12)
+			for i in range(8):
+				var t:float=TAU*i/8
+				g.join(Vector3(.19*cos(t),.76*length,.19*sin(t)),Vector3(.4*cos(t),.76*length,.4*sin(t)),.1,0,TRIM,7)
+			flare.gem(Vector3(0,.95*length,0),Vector3(.12,.19,.12),sigil,8)
+		1:
+			g.join(Vector3(0,-.22,0),Vector3(0,1.04*length,0),.054,.058,dark,16)
+			for sign in [-1,1]:
+				var s:float=float(sign)
+				g.gem(Vector3(.24*s,.83*length,0),Vector3(.32,.33,.11),alloy,6)
+				g.join(Vector3(.12*s,.81*length,0),Vector3(.56*s,.96*length,0),.1,0,TRIM,6)
+			flare.gem(Vector3(0,.85*length,.13),Vector3(.075,.13,.04),sigil,6)
+		2,3:
+			var blade:float=(1.03 if style==2 else .65)*length
+			g.join(Vector3(0,-.15,0),Vector3(0,.16,0),.065,.065,dark,16)
+			g.join(Vector3(-.25,.14,0),Vector3(.25,.14,0),.042,.042,TRIM,10)
+			g.gem(Vector3(0,.14+blade*.42,0),Vector3(.125,blade*.6,.035),alloy,4)
+			flare.gem(Vector3(0,.14+blade*.40,.039),Vector3(.025,blade*.45,.011),sigil,4)
+		4,7:
+			g.join(Vector3(0,-.33,0),Vector3(0,1.27*length,0),.052,.044,dark,16)
+			for i in range(6):
+				var t:float=TAU*i/6
+				var a=Vector3(.1*cos(t),1.08*length,.1*sin(t))
+				var b=Vector3(.27*cos(t),1.4*length,.27*sin(t))
+				g.join(a,b,.055,.024,TRIM,8)
+				g.join(b,Vector3(.09*cos(t),1.63*length,.09*sin(t)),.025,0,alloy,8)
+			flare.body(Vector3(0,1.39*length,0),Vector3(.17,.21,.17),sigil,12)
+		5:
+			var prev=Vector3(0,-.62*length,0)
+			for i in range(1,17):
+				var t:float=float(i)/16
+				var p=Vector3(.44*sin(PI*t),(-.62+1.24*t)*length,0)
+				g.join(prev,p,.045,.045,TRIM,10)
+				prev=p
+			g.join(Vector3(0,-.62*length,0),Vector3(0,.62*length,0),.008,.008,alloy,6)
+			g.join(Vector3(.45,0,0),Vector3(.45,0,.8),.025,.012,dark,10)
+			flare.gem(Vector3(.45,0,.82),Vector3(.045,.045,.17),sigil,5)
+		6:
+			g.body(Vector3(.0,.09,.19),Vector3(.135,.145,.32),shell,10)
+			g.join(Vector3(0,.11,.25),Vector3(0,.11,.96*length),.105,.075,alloy,16)
+			g.join(Vector3(0,.11,.83*length),Vector3(0,.11,1.02*length),.135,.135,dark,16)
+			g.join(Vector3(0,.15,.13),Vector3(0,.37,.13),.04,.04,TRIM,10)
+			flare.body(Vector3(0,.11,1.03*length),Vector3(.065,.065,.028),sigil,10)
+	g.finish(grip)
+	flare.finish(grip,true)
+	var details=Geo.new()
+	for side_sign in [-1,1]:
+		var s:float=float(side_sign)
+		for i in range(5):
+			details.gem(Vector3(s*(.055+i*.037),.40-.044*i,.273),Vector3(.024,.024,.024),TRIM,6)
+		for i in range(3):
+			details.join(Vector3(s*.23,.21-i*.054,.14),Vector3(s*.12,.16-i*.054,.25),.014,.014,alloy,7)
+	details.finish(torso)

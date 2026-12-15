@@ -44,11 +44,38 @@ func gem(c:Vector3,r:Vector3,hue:Color,n:int=7):
 	join(c-up,c,0,r.x,hue,n,r.z/r.x)
 	join(c,c+up,r.x,0,hue,n,r.z/r.x)
 
+# Smooth, high-density ellipsoid. The angular armour and gems keep crisp edges.
+func surface_point(c:Vector3,r:Vector3,latitude:float,longitude:float)->Vector3:
+	return c+Vector3(r.x*cos(latitude)*cos(longitude),r.y*sin(latitude),r.z*cos(latitude)*sin(longitude))
+
+func curved_tri(a:Vector3,b:Vector3,d:Vector3,c:Vector3,r:Vector3,hue:Color):
+	if (b-a).cross(d-a).length_squared()<.0000000001: return
+	var face:Vector3=(d-a).cross(b-a)
+	if face.dot((a+b+d)/3.0-c)<0:
+		var swap=b
+		b=d
+		d=swap
+	for p in [a,b,d]:
+		var delta:Vector3=p-c
+		vertices.append(p)
+		normals.append(Vector3(delta.x/(r.x*r.x),delta.y/(r.y*r.y),delta.z/(r.z*r.z)).normalized())
+		colours.append(hue)
+
 func body(c:Vector3,r:Vector3,hue:Color,n:int=8):
-	var up:=Vector3.UP*r.y
-	join(c-up,c-up*.4,r.x*.48,r.x,hue,n,r.z/r.x)
-	join(c-up*.4,c+up*.45,r.x,r.x*.95,hue,n,r.z/r.x)
-	join(c+up*.45,c+up,r.x*.95,r.x*.48,hue,n,r.z/r.x)
+	var rings:int=maxi(10,n+2)
+	var segments:int=maxi(24,n*3)
+	for j in range(rings):
+		var low:float=-PI/2+PI*j/rings
+		var high:float=-PI/2+PI*(j+1)/rings
+		for i in range(segments):
+			var a:float=TAU*i/segments
+			var b:float=TAU*(i+1)/segments
+			var p=surface_point(c,r,low,a)
+			var q=surface_point(c,r,low,b)
+			var u=surface_point(c,r,high,a)
+			var v=surface_point(c,r,high,b)
+			curved_tri(p,u,v,c,r,hue)
+			curved_tri(p,v,q,c,r,hue)
 
 func finish(parent:Node3D,unlit:bool=false)->MeshInstance3D:
 	if not lit:
