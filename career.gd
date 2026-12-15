@@ -1,0 +1,384 @@
+extends Node
+const C=preload("res://champions.gd")
+const D=preload("res://draft.gd")
+const M=preload("res://match_sim.gd")
+const ROLES=["TOP","JNG","MID","ADC","SUP"]
+const REGIONS=["LCK","LPL","LEC","LCS","LCP","CBLOL"]
+const COMMON=["Mechanics","Decision Making","Teamfighting","Communication","Consistency","Adaptability","Champion Pool","Mental"]
+const SPECIAL=[
+	["Farming","Trading","Weakside Play","Split Pushing","Frontlining","Teleport Usage"],
+	["Jungle Farming","Pathing","Ganking","Objective Control","Counter-Jungling","Smite Control"],
+	["Farming","Trading","Wave Control","Roaming","Burst Execution","Skirmishing"],
+	["Farming","Positioning","Kiting","DPS Output","Objective Damage","Late-Game Carrying"],
+	["Warding","Vision Denial","ADC Protection","Engage","Roaming","Shotcalling"]]
+const KEYS=["games","kills","deaths","assists","cs","wards","damage","gold"]
+const TRAITS=["Exceptional trainer","Average trainer","Poor trainer"]
+var data:Dictionary={}
+var rng=RandomNumberGenerator.new()
+var slot:int=1
+
+func _ready():
+	rng.randomize()
+
+func path(n:int)->String:
+	return "user://lol_career_%d.json"%n
+
+func read_slot(n:int)->Dictionary:
+	for p in [path(n),path(n)+".bak"]:
+		if not FileAccess.file_exists(p): continue
+		var v=JSON.parse_string(FileAccess.get_file_as_string(p))
+		if v is Dictionary and v.get("version",0)==1 and v.has_all(["players","teams","week","rng","pending","year","role"]):
+			return v
+	return {}
+
+func load_slot(n:int)->bool:
+	var v=read_slot(n)
+	if v.is_empty(): return false
+	slot=n
+	data=v
+	rng.state=int(str(data.rng))
+	return true
+
+func save()->bool:
+	if data.is_empty(): return false
+	data.rng=str(rng.state)
+	var p=path(slot)
+	var f=FileAccess.open(p+".tmp",FileAccess.WRITE)
+	if f==null: return false
+	f.store_string(JSON.stringify(data))
+	f.close()
+	var absolute=ProjectSettings.globalize_path(p)
+	if FileAccess.file_exists(p):
+		if FileAccess.file_exists(p+".bak"): DirAccess.remove_absolute(absolute+".bak")
+		if DirAccess.rename_absolute(absolute,absolute+".bak")!=OK: return false
+	if DirAccess.rename_absolute(absolute+".tmp",absolute)!=OK:
+		if FileAccess.file_exists(p+".bak"): DirAccess.rename_absolute(absolute+".bak",absolute)
+		return false
+	return true
+
+func stats()->Dictionary:
+	var s={}
+	for k in KEYS: s[k]=0
+	return s
+
+func new_player(handle:String,role:int,base:int,age:int,team:int)->Dictionary:
+	var ratings={}
+	for k in COMMON+SPECIAL[role]:
+		ratings[k]=clampi(base+rng.randi_range(-8,8),35,99)
+	return {"id":data.players.size(),"name":handle,"role":role,"ratings":ratings,"age":age,"team":team,
+		"potential":clampi(base+rng.randi_range(10,25),65,99),"champion":C.preferred(role,handle),
+		"trainer":TRAITS[rng.randi_range(0,2)],"stats":stats()}
+
+func create(n:int,handle:String,role:int,region:String,origins:bool)->String:
+	if not read_slot(n).is_empty(): return "Choose an empty save slot."
+	handle=handle.strip_edges()
+	if handle.is_empty() or handle.length()>16: return "Enter a nickname of 1–16 characters."
+	if role<0 or role>=5 or region not in REGIONS: return "Choose a role and region."
+	var rows=JSON.parse_string(FileAccess.get_file_as_string("res://rosters.json"))
+	if not rows is Array: return "Roster database unavailable."
+	for row in rows:
+		for name in row.roster:
+			if str(name).to_lower()==handle.to_lower(): return "That nickname is already taken."
+	slot=n
+	data={"version":1,"year":2026,"week":0,"stage":"Regional","players":[],"teams":[],"role":role,"region":region,
+		"club":-1,"salary":0,"years":0,"reputation":10 if origins else 30,"cash":2500,"earnings":0,"fans":0,
+		"energy":100,"morale":75,"focus":"Auto","style":0,"agent":false,"origins":origins,"origin_weeks":0,
+		"history":[],"news":[],"offers":[],"pending":{},"schedule":[],"playoff":[],"trophies":[],"season_stats":stats(),"archive":[],"mastery":{},"trust":50,"rank_points":0,"retired":false,"assets":[]}
+	var own=new_player(handle,role,58 if origins else 72,17,-1)
+	own.potential=rng.randi_range(86,100)
+	data.players.append(own)
+	for row in rows:
+		var team={"name":row.name,"tag":row.tag,"region":row.region,"roster":[],"wins":0,"losses":0}
+		for r in range(5):
+			var base=int(row.base)
+			if str(row.roster[r]).begins_with("Vacant"): base=59
+			if str(row.roster[r]) in ["Chovy","Faker","Keria","Ruler","Bin","Knight","Zeus","Caps","Viper","Canyon","Gumayusi"]: base+=4
+			var p=new_player(str(row.roster[r]),r,base,rng.randi_range(20,27),data.teams.size())
+			team.roster.append(p.id)
+			data.players.append(p)
+		data.teams.append(team)
+	build_schedule()
+	if not origins: make_offers()
+	add_news("Your career begins.")
+	return "" if save() else "Unable to write the save."
+
+func me()->Dictionary:
+	return data.players[0]
+
+func overall(p:Dictionary)->int:
+	var total=0.0
+	var weights=0.0
+	for k in COMMON+SPECIAL[int(p.role)]:
+		var w=1.35 if k in SPECIAL[int(p.role)] else 1.0
+		total+=float(p.ratings[k])*w
+		weights+=w
+	return roundi(total/weights)
+
+func club_name(id:int)->String:
+	return "Unsigned" if id<0 else str(data.teams[id].name)
+
+func add_news(s:String):
+	data.news.push_front("%d / W%d • %s"%[int(data.year),int(data.week)+1,s])
+	if data.news.size()>80: data.news.pop_back()
+
+func make_offers():
+	data.offers=[]
+	if int(data.club)>=0 or bool(data.retired): return
+	if bool(data.origins) and int(data.origin_weeks)<4: return
+	var role=int(data.role)
+	var options=[]
+	for i in range(data.teams.size()):
+		var t=data.teams[i]
+		var rival=data.players[int(t.roster[role])]
+		var edge=overall(me())-overall(rival)
+		var score=edge+float(data.reputation)*0.25+(9 if t.region==data.region else 0)+rng.randf_range(-6,6)
+		options.append({"team":i,"score":score,"starter":edge>=-5,"salary":maxi(18000,roundi(pow(overall(me()),2)*12+float(data.reputation)*1100+(15000 if data.agent else 0))),"years":1 if overall(me())<80 else 2})
+	options.sort_custom(func(a,b): return a.score>b.score)
+	for offer in options.slice(0,5): data.offers.append(offer)
+
+func sign_offer(index:int):
+	if int(data.club)>=0 or not data.pending.is_empty() or index<0 or index>=data.offers.size(): return
+	var o=data.offers[index]
+	data.club=int(o.team)
+	me().team=int(o.team)
+	data.salary=int(o.salary)
+	data.years=int(o.years)
+	data.trust=64 if o.starter else 42
+	data.offers=[]
+	add_news("Signed for %s on $%d per year."%[club_name(int(data.club)),int(data.salary)])
+	save()
+
+func selected()->bool:
+	if int(data.club)<0: return false
+	var rival=data.players[int(data.teams[int(data.club)].roster[int(data.role)])]
+	return overall(me())+float(data.trust-50)*0.26+float(data.morale-70)*0.08>=overall(rival)-4
+
+func set_focus(k:String):
+	if k=="Auto" or me().ratings.has(k):
+		data.focus=k
+		save()
+
+func train():
+	if data.retired: return
+	var p=me()
+	var key=str(data.focus)
+	if key=="Auto" or int(p.ratings.get(key,100))>=int(p.potential):
+		key=""
+		var low=101
+		for k in p.ratings:
+			if int(p.ratings[k])<low:
+				low=int(p.ratings[k])
+				key=k
+	if key.is_empty(): return
+	var rate=0.84 if p.trainer==TRAITS[0] else (0.62 if p.trainer==TRAITS[1] else 0.32)
+	if int(data.energy)<45: rate*=0.65
+	if int(p.age)>28: rate*=0.70
+	if rng.randf()<rate and int(p.ratings[key])<int(p.potential):
+		var gain=2 if p.trainer==TRAITS[0] and rng.randf()<0.45 else 1
+		p.ratings[key]=mini(int(p.potential),int(p.ratings[key])+gain)
+		add_news("Training: %s +%d (now %d)."%[key,gain,int(p.ratings[key])])
+	if int(data.club)>=0: data.trust=mini(90,int(data.trust)+1)
+
+func solo_queue():
+	if not data.pending.is_empty() or data.retired or int(data.energy)<12: return
+	var won=rng.randf()<clampf(0.5+(overall(me())-70)*0.008,0.22,0.8)
+	data.rank_points=maxi(0,int(data.rank_points)+(25 if won else -18))
+	data.reputation=mini(100,int(data.reputation)+(2 if won else 0))
+	data.energy=maxi(0,int(data.energy)-12)
+	var pick=str(me().champion)
+	data.mastery[pick]=mini(100,int(data.mastery.get(pick,0))+2)
+	add_news("Solo queue: "+("victory" if won else "defeat"))
+	save()
+
+func rest():
+	if not data.pending.is_empty() or data.retired: return
+	data.energy=mini(100,int(data.energy)+12)
+	data.morale=mini(100,int(data.morale)+2)
+	save()
+
+func build_schedule():
+	var weeks=[]
+	for region in REGIONS:
+		var ids=[]
+		for i in range(data.teams.size()):
+			if data.teams[i].region==region: ids.append(i)
+		if ids.size()%2==1: ids.append(-1)
+		var count=ids.size()
+		for round_index in range(count-1):
+			for leg in range(2):
+				var w=round_index+leg*(count-1)
+				while weeks.size()<=w: weeks.append([])
+				for i in range(count/2):
+					var a=int(ids[i])
+					var b=int(ids[count-1-i])
+					if a>=0 and b>=0: weeks[w].append([a,b] if leg==0 else [b,a])
+			var tail=ids.pop_back()
+			ids.insert(1,tail)
+	data.schedule=weeks
+	data.week=0
+	data.stage="Regional"
+	data.playoff=[]
+	for t in data.teams:
+		t.wins=0
+		t.losses=0
+
+func standings(region:String)->Array:
+	var ids=[]
+	for i in range(data.teams.size()):
+		if data.teams[i].region==region: ids.append(i)
+	ids.sort_custom(func(a,b):
+		var x=data.teams[int(a)]
+		var y=data.teams[int(b)]
+		var xp=float(x.wins)/maxi(1,int(x.wins)+int(x.losses))
+		var yp=float(y.wins)/maxi(1,int(y.wins)+int(y.losses))
+		return int(a)<int(b) if is_equal_approx(xp,yp) else xp>yp)
+	return ids
+
+func fixtures()->Array:
+	if data.stage=="Offseason": return []
+	if data.stage=="World playoffs": return data.playoff
+	return data.schedule[int(data.week)]
+
+func opponent()->int:
+	if int(data.club)<0: return -1
+	for pair in fixtures():
+		if int(pair[0])==int(data.club): return int(pair[1])
+		if int(pair[1])==int(data.club): return int(pair[0])
+	return -1
+
+func lineup(team:int,include_player:bool)->Array:
+	var result=[]
+	for raw in data.teams[team].roster: result.append(data.players[int(raw)].duplicate(true))
+	if include_player and team==int(data.club):
+		var p=me().duplicate(true)
+		var penalty=roundi(maxf(0.0,65.0-float(data.energy))*0.20)
+		for k in p.ratings: p.ratings[k]=clampi(int(p.ratings[k])-penalty,1,100)
+		var buffs=[[],["Mechanics","Trading","Ganking"],["Decision Making","Consistency"],["Communication","Teamfighting","Warding","ADC Protection"]]
+		for k in buffs[int(data.style)]:
+			if p.ratings.has(k): p.ratings[k]=mini(100,int(p.ratings[k])+3)
+		result[int(data.role)]=p
+	return result
+
+func play(a:int,b:int,watch:bool,own:bool)->Dictionary:
+	var left=lineup(a,own)
+	var right=lineup(b,own)
+	var plans=[rng.randi_range(0,6),rng.randi_range(0,6)]
+	var board=D.new([left,right],plans,[[],[]],rng.randi(),rng.randi_range(0,1))
+	while not board.complete():
+		var action=board.suggest()
+		if action.is_empty(): return {}
+		var side=board.side()
+		var t=a if side==0 else b
+		if own and t==int(data.club) and not board.is_ban() and int(action.role)==int(data.role) and board.legal(int(data.role),str(me().champion)):
+			action.champion=me().champion
+		if not board.lock(int(action.role),str(action.champion)): return {}
+	for side in range(2):
+		for role in range(5):
+			board.lineups[side][role].champion=board.picks[side][role]
+	var r=M.play(left,right,plans[0],plans[1],rng.randi(),watch)
+	r.draft=board.moves
+	return r
+
+func prepare()->bool:
+	if not data.pending.is_empty(): return true
+	var opp=opponent()
+	if opp<0 or not selected(): return false
+	var r=play(int(data.club),opp,true,true)
+	if r.is_empty(): return false
+	data.pending={"opponent":opp,"result":r}
+	return save()
+
+func add_stats(s:Dictionary,p:Dictionary):
+	s.games=int(s.games)+1
+	for k in KEYS:
+		if k!="games": s[k]=int(s[k])+int(p.get(k,0))
+
+func record(a:int,b:int,r:Dictionary,own:bool)->int:
+	var winner=a if int(r.winner)==0 else b
+	var loser=b if winner==a else a
+	if data.stage=="Regional":
+		data.teams[winner].wins=int(data.teams[winner].wins)+1
+		data.teams[loser].losses=int(data.teams[loser].losses)+1
+	if own:
+		var p=r.players[0][int(data.role)]
+		add_stats(me().stats,p)
+		add_stats(data.season_stats,p)
+		var won=winner==a
+		data.history.push_front({"year":data.year,"week":data.week,"stage":data.stage,"opponent":club_name(b),"win":won,"duration":r.duration,"player":p.duplicate(true),"score":r.kills,"club":club_name(a)})
+		data.trust=clampi(int(data.trust)+(3 if won else -2),0,100)
+		data.reputation=clampi(int(data.reputation)+(2 if won else 0),0,100)
+		data.fans=int(data.fans)+rng.randi_range(100,300)*(2 if won else 1)
+		data.energy=maxi(0,int(data.energy)-15)
+		var pick=str(p.champion)
+		data.mastery[pick]=mini(100,int(data.mastery.get(pick,0))+3)
+		add_news(("Victory" if won else "Defeat")+" vs "+club_name(b))
+	return winner
+
+func advance():
+	if data.retired or data.stage=="Offseason": return
+	var opp=opponent()
+	if opp>=0 and selected() and data.pending.is_empty():
+		if not prepare(): return
+	var winners=[]
+	for pair in fixtures():
+		var a=int(pair[0])
+		var b=int(pair[1])
+		var own=not data.pending.is_empty() and (a==int(data.club) or b==int(data.club))
+		if own:
+			winners.append(record(int(data.club),int(data.pending.opponent),data.pending.result,true))
+		else:
+			var r=play(a,b,false,false)
+			if r.is_empty(): return
+			winners.append(record(a,b,r,false))
+	data.pending={}
+	train()
+	data.energy=mini(100,int(data.energy)+20)
+	if int(data.club)>=0:
+		var wage=roundi(float(data.salary)/52.0)
+		data.cash=int(data.cash)+wage
+		data.earnings=int(data.earnings)+wage
+	else:
+		data.origin_weeks=int(data.origin_weeks)+1
+		if int(data.origin_weeks)%4==0: make_offers()
+	data.week=int(data.week)+1
+	if data.stage=="Regional" and int(data.week)>=data.schedule.size():
+		var qualified=[]
+		var thirds=[]
+		for region in REGIONS:
+			var table=standings(region)
+			qualified.append_array(table.slice(0,2))
+			thirds.append(table[2])
+		qualified.append_array(thirds.slice(0,4))
+		data.stage="World playoffs"
+		data.playoff=bracket(qualified)
+	elif data.stage=="World playoffs":
+		if winners.size()==1:
+			if int(winners[0])==int(data.club):
+				data.trophies.append({"year":data.year,"club":club_name(int(data.club))})
+				data.cash=int(data.cash)+50000
+				add_news("World champions!")
+			data.stage="Offseason"
+			data.playoff=[]
+		else: data.playoff=bracket(winners)
+	save()
+
+func bracket(ids:Array)->Array:
+	var p=[]
+	for i in range(ids.size()/2): p.append([ids[i],ids[ids.size()-1-i]])
+	return p
+
+func new_season():
+	if data.stage!="Offseason": return
+	data.archive.append({"year":data.year,"stats":data.season_stats.duplicate(true)})
+	data.season_stats=stats()
+	data.year=int(data.year)+1
+	for p in data.players: p.age=int(p.age)+1
+	if int(data.club)>=0:
+		data.years=int(data.years)-1
+		if int(data.years)<=0:
+			data.club=-1
+			me().team=-1
+			data.salary=0
+			make_offers()
+	build_schedule()
+	save()
