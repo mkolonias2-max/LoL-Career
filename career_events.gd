@@ -12,9 +12,9 @@ const CLUB=[
  ["Present the replay and defend your decision","Training +30%; trust +2; cohesion -4; morale +4",1.3,2,-4,-4,4,0],
  ["Speak to the teammate privately","Training +10%; trust +1; cohesion +12; morale +3",1.1,1,12,0,3,0]]},
  {"title":"The coach's champion request","body":"The coach wants you to practice an unfamiliar style instead of your comfort picks.","choices":[
- ["Commit to the new playbook","Training +45%; trust +9; energy -12; mastery +4",1.45,9,2,-12,0,4],
+ ["Commit to the new playbook","Training +45%; trust +9; energy -12; ranked points +20",1.45,9,2,-12,0,4],
  ["Negotiate a balanced practice schedule","Training +25%; trust +4; cohesion +3",1.25,4,3,0,1,0],
- ["Insist on your strengths","Training +15%; trust -7; morale +6; mastery +8",1.15,-7,-3,0,6,8]]},
+ ["Insist on your strengths","Training +15%; trust -7; morale +6; ranked points +40",1.15,-7,-3,0,6,8]]},
  {"title":"Your positional rival","body":"The other player in your position asks to share practice notes and drills.","choices":[
  ["Train together","Training +35%; trust +5; cohesion +9; energy -8",1.35,5,9,-8,0,0],
  ["Compete in a private challenge","Training +50%; trust +1; cohesion -3; energy -14",1.5,1,-3,-14,2,0],
@@ -36,14 +36,14 @@ const CLUB=[
  ["Share your notes and review one replay","Training +15%; cohesion +6; trust +3",1.15,3,6,0,0,0],
  ["Prioritize your own drills","Training +45%; cohesion -6; energy -7",1.45,0,-6,-7,0,0]]}]
 const FREE=[
- {"title":"The solo queue marathon","body":"A group of high-ranked players invites you to grind ranked games tonight.","choices":[
- ["Join the full session","Training +50%; energy -18; mastery +6",1.5,0,0,-18,0,6],
- ["Play a shorter, focused session","Training +30%; energy -6; mastery +3",1.3,0,0,-6,0,3],
+ {"title":"The solo queue marathon","body":"A group of high-ranked players invites you to practice together during your scheduled ranked sessions.","choices":[
+ ["Join the full practice session","Training +50%; energy -18; ranked points +30",1.5,0,0,-18,0,6],
+ ["Focus on replay study between games","Training +30%; energy -6; ranked points +15",1.3,0,0,-6,0,3],
  ["Rest and study replays","Training +15%; energy +15; morale +5",1.15,0,0,15,5,0]]},
  {"title":"An amateur practice group","body":"Five aspiring professionals are looking for someone to join their practice games.","choices":[
  ["Join their structured scrims","Training +40%; energy -10; morale +3",1.4,0,0,-10,3,0],
  ["Ask for a replay review","Training +25%; energy -2",1.25,0,0,-2,0,0],
- ["Practice your comfort pick","Training +15%; mastery +8",1.15,0,0,0,2,8]]},
+ ["Practice your comfort pick","Training +15%; ranked points +40",1.15,0,0,0,2,8]]},
  {"title":"An online mentor","body":"A former player offers to analyze your gameplay and suggest a demanding set of drills.","choices":[
  ["Follow the complete program","Training +55%; energy -16",1.55,0,0,-16,0,0],
  ["Work on your weakest skills","Training +35%; energy -5",1.35,0,0,-5,0,0],

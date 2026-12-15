@@ -162,7 +162,7 @@ func home():
 	else:
 		button(body,"Advance week",advance,true)
 	var h=row(body)
-	button(h,"Solo queue (+ mastery)",solo).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	line(h,"Solo queue: automatic · 20 games/week",19,S.MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	button(h,"Rest (+ energy)",rest).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if int(d.club)<0:
 		button(body,"Review contract offers (%d)"%d.offers.size(),show_page.bind("Contracts"))
@@ -186,10 +186,6 @@ func advance():
 
 func next_season():
 	Career.new_season()
-	show_page("Home")
-
-func solo():
-	Career.solo_queue()
 	show_page("Home")
 
 func rest():
@@ -268,15 +264,30 @@ func agent():
 	show_page("Contracts")
 
 func champions():
-	heading("Champion pool  /  Season 3")
-	line(body,"Preferred champion is requested during the automatic draft when legal.",19,S.MUTED)
+	var d=Career.data
 	var p=Career.me()
-	for pick in C.pools[int(p.role)]:
-		button(body,"%s  ·  %s  ·  Mastery %d%s"%[pick,C.style(int(p.role),pick),int(Career.data.mastery.get(pick,0)),"  /  Preferred" if pick==p.champion else ""],prefer.bind(pick),pick==p.champion)
+	heading("Personal champion pool  /  %d of %d slots"%[Career.personal_pool().size(),Career.pool_capacity()])
+	line(body,"Champion Pool attribute: %d  ·  Maximum 10 champions"%int(p.ratings["Champion Pool"]),19,S.MUTED)
+	line(body,"20 solo queue games automatically each completed week. One champion is mastered per week until your pool is full.",19,S.MUTED)
+	line(body,"Ranked points %d  ·  Career solo queue %d games (%d wins)"%[int(d.rank_points),int(d.soloq_total),int(d.soloq_wins)],19)
+	if not d.soloq_last.is_empty():
+		var last:Dictionary=d.soloq_last
+		line(body,"Last week: %s  ·  %d–%d  ·  Mastery %d → %d"%[last.champion,int(last.wins),20-int(last.wins),int(last.before),int(last.after)],19,S.GOLD)
+	for pick in Career.personal_pool():
+		var mastery:int=int(d.mastery[pick])
+		button(body,"%s  ·  %s  ·  %s%s"%[pick,C.style(int(p.role),pick),"MASTERED" if mastery==100 else "Mastery %d%%"%mastery,"  /  Preferred" if pick==p.champion else ""],prefer.bind(pick),pick==p.champion)
+		var bar=ProgressBar.new()
+		bar.max_value=100
+		bar.value=mastery
+		bar.show_percentage=false
+		bar.custom_minimum_size.y=12
+		body.add_child(bar)
+	if Career.personal_pool().size()<Career.pool_capacity():
+		line(body,"New role-appropriate champions are added automatically once your existing pool is mastered.",18,S.MUTED)
+	line(body,"Drafts prioritize your preferred champion, then your practiced alternatives. If all are unavailable, an emergency pick carries a performance penalty and is not added to your pool.",18,S.MUTED)
 
 func prefer(pick:String):
-	Career.me().champion=pick
-	Career.save()
+	Career.set_preferred_champion(pick)
 	show_page("Champion pool")
 
 func standings():

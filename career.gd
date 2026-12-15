@@ -39,6 +39,7 @@ func load_slot(n:int)->bool:
 	data=v
 	rng.state=int(str(data.rng))
 	migrate_development()
+	migrate_champion_pool()
 	return true
 
 func save()->bool:
@@ -100,6 +101,7 @@ func create(n:int,handle:String,role:int,region:String,origins:bool)->String:
 			data.players.append(p)
 		data.teams.append(team)
 	migrate_development(false)
+	migrate_champion_pool(false)
 	build_schedule()
 	if not origins: make_offers()
 	add_news("Your career begins.")
@@ -241,8 +243,8 @@ func resolve_career_event(index:int)->bool:
 		data.cohesion=clampi(int(data.cohesion)+int(choice[4]),0,100)
 	data.energy=clampi(int(data.energy)+int(choice[5]),0,100)
 	data.morale=clampi(int(data.morale)+int(choice[6]),0,100)
-	var pick=str(me().champion)
-	data.mastery[pick]=mini(100,int(data.mastery.get(pick,0))+int(choice[7]))
+	# Event practice bonuses now contribute ranked points, never extra solo queue games.
+	data.rank_points=int(data.rank_points)+int(choice[7])*5
 	data.last_event=event.title
 	data.event_log.push_front({"year":data.year,"week":data.week,"title":event.title,"choice":choice[0],"effects":choice[1]})
 	if data.event_log.size()>100: data.event_log.pop_back()
@@ -250,16 +252,100 @@ func resolve_career_event(index:int)->bool:
 	add_news(event.title+": "+str(choice[0])+" — "+str(choice[1]))
 	return save()
 
-func solo_queue():
-	if not data.pending.is_empty() or event_pending() or data.retired or int(data.energy)<12: return
-	var won=rng.randf()<clampf(0.5+(overall(me())-70)*0.008,0.22,0.8)
-	data.rank_points=maxi(0,int(data.rank_points)+(25 if won else -18))
-	data.reputation=mini(100,int(data.reputation)+(2 if won else 0))
-	data.energy=maxi(0,int(data.energy)-12)
-	var pick=str(me().champion)
-	data.mastery[pick]=mini(100,int(data.mastery.get(pick,0))+2)
-	add_news("Solo queue: "+("victory" if won else "defeat"))
-	save()
+# The personal pool is a persistent subset, not the role's entire champion catalogue.
+func pool_capacity()->int:
+	return clampi(int(float(me().ratings["Champion Pool"])/10.0),2,10)
+
+func personal_pool()->Array:
+	return data.get("personal_pool",[])
+
+func next_pool_champion()->String:
+	var choices:Array=[]
+	for pick in C.pools[int(data.role)]:
+		if pick not in personal_pool(): choices.append(pick)
+	if choices.is_empty(): return ""
+	# Prefer a different archetype if there is one, for draft versatility.
+	var represented:Array=[]
+	for pick in personal_pool():
+		var kind:int=C.style_id(int(data.role),str(pick))
+		if kind not in represented: represented.append(kind)
+	var varied:Array=[]
+	for pick in choices:
+		if C.style_id(int(data.role),str(pick)) not in represented: varied.append(pick)
+	if not varied.is_empty(): choices=varied
+	return str(choices[rng.randi_range(0,choices.size()-1)])
+
+func migrate_champion_pool(legacy:bool=true):
+	if data.has("personal_pool"): return
+	var old:Dictionary=data.mastery.duplicate(true)
+	var preferred:String=str(me().champion)
+	if preferred not in C.pools[int(data.role)]: preferred=str(C.pools[int(data.role)][0])
+	data.personal_pool=[preferred]
+	data.mastery={}
+	# Keep existing progress on the retained champions; seed the starting pair.
+	data.mastery[preferred]=100 if not legacy else maxi(100,int(old.get(preferred,0)))
+	var ranked:Array=[]
+	if legacy:
+		for pick in old:
+			if pick!=preferred and pick in C.pools[int(data.role)] and int(old[pick])>0: ranked.append(pick)
+		ranked.sort_custom(func(a,b): return int(old[a])>int(old[b]) if int(old[a])!=int(old[b]) else str(a)<str(b))
+	for pick in ranked:
+		if personal_pool().size()>=pool_capacity(): break
+		data.personal_pool.append(pick)
+		data.mastery[pick]=clampi(int(old[pick]),0,100)
+	if personal_pool().size()==1:
+		var second:String=next_pool_champion()
+		if not second.is_empty():
+			data.personal_pool.append(second)
+			data.mastery[second]=50
+	elif int(data.mastery[data.personal_pool[1]])<50:
+		data.mastery[data.personal_pool[1]]=50
+	me().champion=preferred
+	data.soloq_last_week=-1
+	data.soloq_total=0
+	data.soloq_wins=0
+	data.soloq_last={}
+	if legacy:
+		add_news("Personal champion pool introduced: %d / %d champions retained."%[personal_pool().size(),pool_capacity()])
+		save()
+
+func set_preferred_champion(pick:String)->bool:
+	if pick not in personal_pool() or not data.pending.is_empty() or event_pending(): return false
+	me().champion=pick
+	return save()
+
+# Exactly one batch per completed career week, regardless of reloads or rest.
+func weekly_solo_queue()->bool:
+	var week_id:int=int(data.development_weeks)
+	if data.retired or int(data.soloq_last_week)>=week_id: return false
+	data.soloq_last_week=week_id
+	var target:String=""
+	for pick in personal_pool():
+		if int(data.mastery.get(pick,0))<100:
+			target=str(pick)
+			break
+	if target.is_empty() and personal_pool().size()<pool_capacity():
+		target=next_pool_champion()
+		if not target.is_empty():
+			data.personal_pool.append(target)
+			data.mastery[target]=0
+	if target.is_empty(): target=str(me().champion)
+	var initial:int=int(data.mastery.get(target,0))
+	var wins:int=0
+	for game in range(20):
+		var mastery:int=int(data.mastery[target])
+		var probability:float=clampf(.50+(overall(me())-70)*.007+(mastery-50)*.0015,.22,.80)
+		var won:bool=rng.randf()<probability
+		if won: wins+=1
+		data.rank_points=maxi(0,int(data.rank_points)+(25 if won else -18))
+		data.mastery[target]=mini(100,mastery+5)
+	data.soloq_total=int(data.soloq_total)+20
+	data.soloq_wins=int(data.soloq_wins)+wins
+	data.reputation=mini(100,int(data.reputation)+(1 if wins>=12 else 0))
+	data.energy=maxi(0,int(data.energy)-8)
+	data.soloq_last={"champion":target,"games":20,"wins":wins,"before":initial,"after":int(data.mastery[target]),"year":data.year,"week":data.week}
+	add_news("Solo queue: %d–%d on %s • Mastery %d → %d."%[wins,20-wins,target,initial,int(data.mastery[target])])
+	return true
 
 func rest():
 	if not data.pending.is_empty() or event_pending() or data.retired: return
@@ -345,12 +431,28 @@ func play(a:int,b:int,watch:bool,own:bool)->Dictionary:
 		if action.is_empty(): return {}
 		var side=board.side()
 		var t=a if side==0 else b
-		if own and t==int(data.club) and not board.is_ban() and int(action.role)==int(data.role) and board.legal(int(data.role),str(me().champion)):
-			action.champion=me().champion
+		if own and t==int(data.club) and not board.is_ban() and int(action.role)==int(data.role):
+			var candidates:Array=personal_pool().duplicate()
+			candidates.sort_custom(func(x,y): return int(data.mastery[x])>int(data.mastery[y]) if int(data.mastery[x])!=int(data.mastery[y]) else str(x)<str(y))
+			if board.legal(int(data.role),str(me().champion)) and me().champion in candidates:
+				action.champion=me().champion
+			else:
+				for pick in candidates:
+					if board.legal(int(data.role),str(pick)):
+						action.champion=pick
+						break
 		if not board.lock(int(action.role),str(action.champion)): return {}
 	for side in range(2):
 		for role in range(5):
 			board.lineups[side][role].champion=board.picks[side][role]
+	if own:
+		var player_lineup:Array=left if a==int(data.club) else right
+		var personal:Dictionary=player_lineup[int(data.role)]
+		var familiarity:int=int(data.mastery.get(str(personal.champion),0))
+		# Drafting an unfamiliar emergency champion has a meaningful performance cost.
+		var mastery_penalty:int=roundi((100.0-familiarity)*.18)
+		for key in personal.ratings:
+			if key!="Champion Pool": personal.ratings[key]=maxi(1,int(personal.ratings[key])-mastery_penalty)
 	var seed_value:int=rng.randi()
 	var r=M.play(left,right,plans[0],plans[1],seed_value,watch)
 	r.draft=board.moves
@@ -418,8 +520,7 @@ func record(a:int,b:int,r:Dictionary,own:bool)->int:
 		data.reputation=clampi(int(data.reputation)+(2 if won else 0),0,100)
 		data.fans=int(data.fans)+rng.randi_range(100,300)*(2 if won else 1)
 		data.energy=maxi(0,int(data.energy)-15)
-		var pick=str(p.champion)
-		data.mastery[pick]=mini(100,int(data.mastery.get(pick,0))+3)
+		# Professional fixtures do not expand the personal pool or bypass weekly mastery.
 		add_news(("Victory" if won else "Defeat")+" vs "+club_name(b))
 	return winner
 
@@ -441,6 +542,7 @@ func advance():
 			winners.append(record(a,b,r,false))
 	data.pending={}
 	train()
+	weekly_solo_queue()
 	data.energy=mini(100,int(data.energy)+20)
 	if int(data.club)>=0:
 		var wage=roundi(float(data.salary)/52.0)

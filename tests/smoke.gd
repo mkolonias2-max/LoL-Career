@@ -14,6 +14,8 @@ func run():
 	var error=career.create(1,"TestNewPlayer",2,"LEC",false)
 	if not require(error.is_empty(),error): return
 	if not require(career.data.teams.size()==60,"Expected 60 clubs"): return
+	if not require(career.personal_pool().size()==2,"Exactly two starting champions"): return
+	if not require(int(career.data.mastery[career.personal_pool()[0]])==100 and int(career.data.mastery[career.personal_pool()[1]])==50,"Starting mastery"): return
 	if not require(career.data.offers.size()>0,"Contract offers"): return
 	career.sign_offer(0)
 	career.data.trust=100
@@ -42,6 +44,7 @@ func run():
 	await process_frame
 	career.advance()
 	if not require(int(career.me().stats.games)==1 and career.data.pending.is_empty(),"Record match once"): return
+	if not require(int(career.data.soloq_total)==20,"Twenty games after advancing one week"): return
 	# A separate career tests growth without spending time simulating AI leagues.
 	var error2=career.create(2,"DevelopmentTest",2,"LEC",true)
 	if not require(error2.is_empty(),error2): return
@@ -51,6 +54,15 @@ func run():
 	if not require(career.overall(career.me())>=80,"Meaningful first-year growth"): return
 	for week in range(250): career.train()
 	if not require(career.overall(career.me())==100,"No artificial potential ceiling"): return
+	if not require(career.pool_capacity()==10,"Maximum ten champion slots"): return
+	if not require(career.weekly_solo_queue(),"Automatic solo queue batch"): return
+	if not require(not career.weekly_solo_queue(),"No repeated weekly batch"): return
+	if not require(int(career.data.mastery[career.personal_pool()[1]])==100,"Second champion mastered"): return
+	for week in range(1,13):
+		career.data.development_weeks=week
+		career.weekly_solo_queue()
+	if not require(career.personal_pool().size()==10 and career.data.mastery.size()==10,"Hard ten-champion cap"): return
+	if not require(int(career.data.soloq_total)==260,"Exact weekly limit"): return
 	career.queue_career_event()
 	if not require(career.event_pending(),"Career event generated"): return
 	if not require(career.resolve_career_event(0),"Career choice resolves"): return
